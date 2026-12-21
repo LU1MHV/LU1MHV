@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mapa Interactivo QSO - LU1MHV (WGS84 / EPSG:4326)</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fuente Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Leaflet CSS y JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- PapaParse para lectura robusta de CSV -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Asegura que el mapa ocupe el espacio asignado correctamente */
+    #map {
+      height: 100%;
+      width: 100%;
+      z-index: 10;
+    }
+    /* Estilo sutil para scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    /* Popups modernos */
+    .leaflet-popup-content-wrapper {
+      border-radius: 0.75rem;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+      padding: 0;
+      overflow: hidden;
+    }
+    .leaflet-popup-content {
+      margin: 0;
+      min-width: 240px;
+    }
+    /* Animación suave para la barra lateral */
+    #sidebar {
+      transition: transform 0.25s ease-in-out, width 0.25s ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+  <!-- Barra superior -->
+  <header class="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between shadow-md z-30 shrink-0">
+    <div class="flex items-center gap-3 min-w-0">
+      <button id="toggleSidebarBtn" title="Mostrar/Ocultar panel de filtros"
+        class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors cursor-pointer">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+      <div class="truncate">
+        <h1 class="text-sm sm:text-base font-bold tracking-tight truncate flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+          Mapa Interactivo QSO &mdash; <span id="headerStation">LU1MHV</span>
+        </h1>
+        <p class="text-[11px] text-slate-400 hidden sm:block">SRC: WGS84 (EPSG:4326) &bull; Curvas Geodésicas (Great Circle)</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <!-- Botón para cargar CSV dinámico -->
+      <label for="csvFileInput"
+        class="cursor-pointer inline-flex items-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition-colors shadow-sm">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+        <span class="hidden sm:inline">Cargar</span> CSV
+      </label>
+      <input id="csvFileInput" type="file" accept=".csv,text/csv" class="hidden" />
+
+      <!-- Botón para descargar CSV filtrado -->
+      <button id="downloadCsvBtn"
+        class="cursor-pointer inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-2 rounded-lg transition-colors shadow-sm">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+        <span class="hidden md:inline">Exportar</span> CSV
+      </button>
+    </div>
+  </header>
+
+  <!-- Contenedor principal -->
+  <div class="flex-1 flex relative overflow-hidden">
+
+    <!-- Barra lateral de filtros y estadísticas -->
+    <aside id="sidebar"
+      class="bg-white border-r border-slate-200 w-80 max-w-[90vw] flex flex-col shrink-0 z-20 shadow-lg md:shadow-none absolute md:relative inset-y-0 left-0">
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+
+        <!-- Aviso de estado / archivo cargado -->
+        <div id="statusBanner" class="text-xs rounded-xl p-3 bg-slate-50 border border-slate-200 text-slate-600">
+          <div class="font-semibold text-slate-800 mb-0.5">Datos precargados</div>
+          <div id="statusText">20 QSOs de LU1MHV listos para visualizar. Podés cargar tu archivo <code class="bg-slate-200 px-1 rounded">estaciones_base.csv</code> en cualquier momento.</div>
+        </div>
+
+        <!-- Alerta de coordenadas anómalas (visible si existen) -->
+        <div id="anomalyBanner" class="hidden text-xs rounded-xl p-3 bg-amber-50 border border-amber-300 text-amber-900">
+          <div class="font-semibold flex items-center gap-1.5 mb-1">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-amber-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+            </svg>
+            Coordenada(s) anómala(s) detectada(s)
+          </div>
+          <div id="anomalyList" class="text-[11px] leading-relaxed"></div>
+        </div>
+
+        <!-- Estadísticas rápidas -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div class="text-[11px] text-slate-500 font-medium">QSOs visibles</div>
+            <div id="statQsos" class="text-xl font-bold text-slate-900">0</div>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div class="text-[11px] text-slate-500 font-medium">Países</div>
+            <div id="statCountries" class="text-xl font-bold text-slate-900">0</div>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div class="text-[11px] text-slate-500 font-medium">Dist. Total (km)</div>
+            <div id="statTotalDist" class="text-lg font-bold text-sky-700">0</div>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+            <div class="text-[11px] text-slate-500 font-medium">Dist. Máx. (km)</div>
+            <div id="statMaxDist" class="text-lg font-bold text-emerald-700">0</div>
+          </div>
+        </div>
+
+        <!-- Filtros -->
+        <div class="space-y-3 pt-2 border-t border-slate-200">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Filtros dinámicos</h2>
+            <button id="clearFiltersBtn" class="text-xs font-medium text-sky-600 hover:text-sky-800 cursor-pointer">
+              Limpiar
+            </button>
+          </div>
+
+          <!-- Filtro por Fecha (rango) -->
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="dateFrom" class="block text-[11px] font-medium text-slate-600 mb-1">Fecha desde</label>
+              <input id="dateFrom" type="date"
+                class="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+            <div>
+              <label for="dateTo" class="block text-[11px] font-medium text-slate-600 mb-1">Fecha hasta</label>
+              <input id="dateTo" type="date"
+                class="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+          </div>
+
+          <!-- Filtro por País -->
+          <div>
+            <label for="countryFilter" class="block text-[11px] font-medium text-slate-600 mb-1">País (country)</label>
+            <select id="countryFilter"
+              class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500">
+              <option value="">Todos los países</option>
+            </select>
+          </div>
+
+          <!-- Colorear curvas por -->
+          <div>
+            <label for="colorBySelect" class="block text-[11px] font-medium text-slate-600 mb-1">Colorear curvas geodésicas por</label>
+            <select id="colorBySelect"
+              class="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500">
+              <option value="date">Fecha (qso_date)</option>
+              <option value="country">País (country)</option>
+            </select>
+          </div>
+
+          <!-- Ocultar anómalas -->
+          <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-1">
+            <input id="hideAnomaliesChk" type="checkbox" class="rounded border-slate-300 text-sky-600 focus:ring-sky-500" />
+            Ocultar coordenadas anómalas (ej. AA00aa)
+          </label>
+        </div>
+
+        <!-- Leyenda de colores -->
+        <div class="pt-2 border-t border-slate-200">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Leyenda</h2>
+          <div id="legendContainer" class="space-y-1.5 text-xs"></div>
+        </div>
+
+      </div>
+    </aside>
+
+    <!-- Área derecha: Mapa + Tabla inferior -->
+    <main class="flex-1 flex flex-col min-w-0 relative">
+
+      <!-- Contenedor del Mapa -->
+      <div class="relative flex-1 min-h-[260px]">
+        <div id="map"></div>
+
+        <!-- Selector flotante de Mapa Base -->
+        <div class="absolute top-3 right-3 z-[400] bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-lg p-1.5 flex flex-wrap gap-1 max-w-[92vw]">
+          <button data-basemap="osm"
+            class="basemap-btn active px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer bg-slate-900 text-white">
+            OSM Standard
+          </button>
+          <button data-basemap="argenmap"
+            class="basemap-btn px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer text-slate-700 hover:bg-slate-100">
+            IGN ArgenMap
+          </button>
+          <button data-basemap="topo"
+            class="basemap-btn px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer text-slate-700 hover:bg-slate-100">
+            IGN Topográfico
+          </button>
+        </div>
+
+        <!-- Botón flotante para encuadrar vista -->
+        <button id="fitBoundsBtn" title="Ajustar vista a los QSOs visibles"
+          class="absolute bottom-5 right-3 z-[400] bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl shadow-md px-3 py-2 text-xs font-medium flex items-center gap-1.5 cursor-pointer">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+          </svg>
+          Encuadrar
+        </button>
+      </div>
+
+      <!-- Panel inferior: Tabla interactiva de QSOs -->
+      <section class="bg-white border-t border-slate-300 h-52 sm:h-60 flex flex-col shrink-0 z-10">
+        <div class="px-4 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+          <span class="font-semibold text-slate-700">Registro de QSOs (clic en una fila para ir al mapa)</span>
+          <span id="tableCountBadge" class="bg-slate-200 text-slate-700 font-semibold px-2 py-0.5 rounded-full text-[11px]">0 registros</span>
+        </div>
+        <div class="overflow-auto flex-1">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-100 text-slate-600 sticky top-0 z-10 shadow-sm">
+              <tr>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Fecha</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Hora</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Base</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Call</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">País</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">QTH</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Banda / Freq</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Modo</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Dist. (km)</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">Grid</th>
+              </tr>
+            </thead>
+            <tbody id="qsoTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Contenedor para notificaciones flotantes (reemplaza alert()) -->
+  <div id="toastContainer" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[1000] space-y-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. DATOS PRECARGADOS (20 registros del log de LU1MHV)
+    // =========================================================================
+    const PRELOADED_QSOS = [
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LW4DA", qso_date: "20261205", time_on: "0150", lat: "S034 46.248", lon: "W058 27.480", lat_dec: -34.770800, lon_dec: -58.458000, country: "Argentina", qth: "Lomas de Zamora", name: "Nicolas Benitez Arias", band: "40m", freq: "7.12", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 907, gridsquare: "GF05sf", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU1QA", qso_date: "20261205", time_on: "1216", lat: "S033 17.501", lon: "W066 19.072", lat_dec: -33.291683, lon_dec: -66.317867, country: "Argentina", qth: "San Luis", name: "RADIO CLUB SAN LUIS", band: "40m", freq: "7.1", mode: "SSB", rst_sent: "59", rst_rcvd: "58", tx_pwr: "50", distance: 245, gridsquare: "FF66UQ19", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU7EO", qso_date: "20261205", time_on: "2346", lat: "S034 38.750", lon: "W058 22.500", lat_dec: -34.645833, lon_dec: -58.375000, country: "Argentina", qth: "Avellaneda , Buenos Aires", name: "AVELLANEDA RADIO CLUB", band: "40m", freq: "7.1", mode: "SSB", rst_sent: "59", rst_rcvd: "58", tx_pwr: "50", distance: 916, gridsquare: "GF05ti", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CE6VMO", qso_date: "20261206", time_on: "0048", lat: "S038 48.750", lon: "W072 42.480", lat_dec: -38.812500, lon_dec: -72.708000, country: "Chile", qth: "TEMUCO", name: "MARCOS MUÑOZ VILLA", band: "40m", freq: "7.098", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 600, gridsquare: "FF31pe", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU1VZ", qso_date: "20261212", time_on: "2237", lat: "S041 07.323", lon: "W071 14.173", lat_dec: -41.122050, lon_dec: -71.236217, country: "Argentina", qth: "San Carlos de BARILOCHE, RN(8400)", name: "Radio Club Bariloche", band: "40m", freq: "7.098", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 760, gridsquare: "FE48jv", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CX5ATZ", qso_date: "20261213", time_on: "0319", lat: "S034 51.300", lon: "W056 12.600", lat_dec: -34.855000, lon_dec: -56.210000, country: "Uruguay", qth: "Montevideo - Uruguay", name: "Raul A. Mora Sanchez", band: "40m", freq: "7.16", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 1112, gridsquare: "GF15vd", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CX5ATZ", qso_date: "20261213", time_on: "0315", lat: "S034 51.300", lon: "W056 12.600", lat_dec: -34.855000, lon_dec: -56.210000, country: "Uruguay", qth: "Montevideo - Uruguay", name: "Raul A. Mora Sanchez", band: "40m", freq: "7.16", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 1112, gridsquare: "GF15vd", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LT4RCA", qso_date: "20261213", time_on: "1902", lat: "S089 58.750", lon: "W179 57.500", lat_dec: -89.979167, lon_dec: -179.958333, country: "Argentina", qth: "C.A.B.A.", name: "Radio Club Argentino", band: "40m", freq: "7.11", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "50", distance: 6153, gridsquare: "AA00aa", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU6DG", qso_date: "20261214", time_on: "0229", lat: "S038 52.606", lon: "W062 04.647", lat_dec: -38.876767, lon_dec: -62.077450, country: "Argentina", qth: "(8109) PUNTA ALTA. BA", name: "PUNTA ALTA RADIO CLUB (P.A.R.C)", band: "40m", freq: "7.13", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 731, gridsquare: "FF81xc", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CA3PHX", qso_date: "20261214", time_on: "0300", lat: "S033 31.998", lon: "W070 34.998", lat_dec: -33.533300, lon_dec: -70.583300, country: "Chile", qth: "+56984082037", name: "Mauricio Pacheco", band: "40m", freq: "7.14", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "50", distance: 238, gridsquare: "FF46rl", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU3HT", qso_date: "20261214", time_on: "2320", lat: "S031 43.428", lon: "W065 00.108", lat_dec: -31.723800, lon_dec: -65.001800, country: "Argentina", qth: "MINA CLAVERO, CORDOBA", name: "RADIO CLUB TRASLASIERRA", band: "40m", freq: "7.123", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 454, gridsquare: "FF78LG96", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU1TF", qso_date: "20261214", time_on: "2328", lat: "S034 18.750", lon: "W064 37.500", lat_dec: -34.312500, lon_dec: -64.625000, country: "Argentina", qth: "S.S.DE JUJUY. JJ 4600", name: "DIEGO AURELIO LAGUNA", band: "40m", freq: "7.133", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 347, gridsquare: "FF75qq", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LW7DPV", qso_date: "20261214", time_on: "2342", lat: "S036 39.739", lon: "W056 40.803", lat_dec: -36.662317, lon_dec: -56.680050, country: "Argentina", qth: "LA LUCILA DEL MAR", name: "HECTOR DANIEL BUGGIANO", band: "40m", freq: "7.16", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 1080, gridsquare: "GF13PI81", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CE2IB", qso_date: "20261215", time_on: "0227", lat: "S033 18.750", lon: "W070 32.500", lat_dec: -33.312500, lon_dec: -70.541667, country: "Chile", qth: "QUINTERO", name: "JOSE IGNACIO MOLINA NUÑEZ", band: "40m", freq: "7.16", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 249, gridsquare: "FF46rq", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU9VMC", qso_date: "20261215", time_on: "0229", lat: "S034 18.750", lon: "W064 37.500", lat_dec: -34.312500, lon_dec: -64.625000, country: "Argentina", qth: "San Carlos de Bariloche", name: "Miguel Angel Coronado", band: "40m", freq: "7.09", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 347, gridsquare: "FF75qq", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU1VZ", qso_date: "20261215", time_on: "0300", lat: "S041 07.323", lon: "W071 14.173", lat_dec: -41.122050, lon_dec: -71.236217, country: "Argentina", qth: "San Carlos de BARILOCHE, RN(8400)", name: "Radio Club Bariloche", band: "40m", freq: "7.1", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 760, gridsquare: "FE48jv", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU8MAI", qso_date: "20261218", time_on: "0140", lat: "S034 38.098", lon: "W068 19.150", lat_dec: -34.634967, lon_dec: -68.319167, country: "Argentina", qth: "Pichincha 1251", name: "Roberto Guillermo Rodriguez", band: "40m", freq: "7.15", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 7, gridsquare: "FF55UI17", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU7DZL", qso_date: "20261218", time_on: "2312", lat: "S038 15.874", lon: "W057 50.722", lat_dec: -38.264567, lon_dec: -57.845367, country: "Argentina", qth: "MIRAMAR (Provincia de Buenos Aires)", name: "RADIO CLUB MIRAMAR", band: "40m", freq: "7.11", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "70", distance: 1023, gridsquare: "GF11br", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "CE2MNB", qso_date: "20261219", time_on: "0046", lat: "S033 18.750", lon: "W070 32.500", lat_dec: -33.312500, lon_dec: -70.541667, country: "Chile", qth: "limache", name: "MANUEL FRANCISCO LOPEZ FRAILE", band: "40m", freq: "7.09", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 249, gridsquare: "FF46rq", qsl_sent: "N", qsl_rcvd: "N" },
+      { station_callsign: "LU1MHV", my_lat: "S034 40.129", my_lon: "W068 23.385", my_gridsquare: "FF55th", call: "LU8WF", qso_date: "20261219", time_on: "0058", lat: "S043 16.248", lon: "W065 17.520", lat_dec: -43.270800, lon_dec: -65.292000, country: "Argentina", qth: "Trelew Chubut cp 9100", name: "Eduardo Giancrisostemi Héctor", band: "40m", freq: "7.09", mode: "SSB", rst_sent: "59", rst_rcvd: "59", tx_pwr: "80", distance: 993, gridsquare: "Fe76ir", qsl_sent: "N", qsl_rcvd: "N" }
+    ];
+
+    // =========================================================================
+    // 2. UTILIDADES DE COORDENADAS, FECHAS Y GEODESIA
+    // =========================================================================
+
+    /**
+     * Convierte una coordenada en formato ADIF (ej. "S034 46.248" o "W058 27.480")
+     * o un número decimal en string a grados decimales (WGS84 / EPSG:4326).
+     */
+    function parseCoordToDecimal(val) {
+      if (val === undefined || val === null || val === "") return null;
+      if (typeof val === "number" && !Number.isNaN(val)) return val;
+
+      const s = String(val).trim().toUpperCase();
+      // Intento directo como decimal
+      if (/^[+-]?\d+(\.\d+)?$/.test(s)) {
+        const num = parseFloat(s);
+        return Number.isNaN(num) ? null : num;
+      }
+      // Formato ADIF: HGG MM.mmm (ej. S034 46.248, W068 23.385)
+      const m = s.match(/^([NSEW])\s*(\d{1,3})\s+(\d{1,2}(?:\.\d+)?)$/);
+      if (m) {
+        const hemi = m[1];
+        const deg = parseFloat(m[2]);
+        const min = parseFloat(m[3]);
+        const sign = (hemi === "S" || hemi === "W") ? -1 : 1;
+        return sign * (deg + min / 60);
+      }
+      return null;
+    }
+
+    /**
+     * Detecta si una coordenada corresponde a un valor anómalo conocido
+     * (por ejemplo, gridsquare AA00aa o cerca del Polo Sur / antimeridiano).
+     */
+    function isAnomalyRecord(rec) {
+      const grid = (rec.gridsquare || "").toUpperCase();
+      if (grid === "AA00AA") return true;
+      if (rec.lat_dec !== null && rec.lat_dec < -85) return true;
+      if (rec.lon_dec !== null && Math.abs(rec.lon_dec) > 179.5) return true;
+      return false;
+    }
+
+    /**
+     * Formatea YYYYMMDD a YYYY-MM-DD para inputs de fecha y visualización.
+     */
+    function formatDateISO(yyyymmdd) {
+      if (!yyyymmdd) return "";
+      const s = String(yyyymmdd).replace(/\D/g, "");
+      if (s.length === 8) {
+        return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+      return String(yyyymmdd);
+    }
+
+    /**
+     * Formatea HHMM a HH:MM.
+     */
+    function formatTime(hhmm) {
+      if (!hhmm) return "";
+      const s = String(hhmm).replace(/\D/g, "").padStart(4, "0");
+      if (s.length >= 4) {
+        return `${s.slice(0, 2)}:${s.slice(2, 4)}`;
+      }
+      return String(hhmm);
+    }
+
+    /**
+     * Calcula puntos de un arco geodésico (Great Circle) usando interpolación esférica (SLERP).
+     * Devuelve un array de pares [lat, lon] listos para L.polyline.
+     */
+    function computeGreatCirclePoints(lat1, lon1, lat2, lon2, segments = 64) {
+      const toRad = d => d * Math.PI / 180;
+      const toDeg = r => r * 180 / Math.PI;
+
+      const φ1 = toRad(lat1), λ1 = toRad(lon1);
+      const φ2 = toRad(lat2), λ2 = toRad(lon2);
+
+      // Vectores unitarios en 3D
+      const x1 = Math.cos(φ1) * Math.cos(λ1);
+      const y1 = Math.cos(φ1) * Math.sin(λ1);
+      const z1 = Math.sin(φ1);
+
+      const x2 = Math.cos(φ2) * Math.cos(λ2);
+      const y2 = Math.cos(φ2) * Math.sin(λ2);
+      const z2 = Math.sin(φ2);
+
+      const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+      const ω = Math.acos(dot);
+
+      if (ω < 1e-6) {
+        return [[lat1, lon1], [lat2, lon2]];
+      }
+
+      const sinω = Math.sin(ω);
+      const pts = [];
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const A = Math.sin((1 - t) * ω) / sinω;
+        const B = Math.sin(t * ω) / sinω;
+        const x = A * x1 + B * x2;
+        const y = A * y1 + B * y2;
+        const z = A * z1 + B * z2;
+        const lat = toDeg(Math.atan2(z, Math.sqrt(x * x + y * y)));
+        const lon = toDeg(Math.atan2(y, x));
+        pts.push([lat, lon]);
+      }
+      return pts;
+    }
+
+    /**
+     * Calcula distancia Haversine (km) si el CSV no trae el campo distance.
+     */
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    const PALETTE = [
+      "#0284c7", "#e11d48", "#16a34a", "#9333ea", "#ea580c",
+      "#0d9488", "#2563eb", "#ca8a04", "#db2777", "#4f46e5"
+    ];
+
+    function showToast(msg, type = "info") {
+      const container = document.getElementById("toastContainer");
+      const el = document.createElement("div");
+      const colors = {
+        info: "bg-slate-900 text-white",
+        success: "bg-emerald-700 text-white",
+        error: "bg-rose-700 text-white",
+        warning: "bg-amber-600 text-white"
+      };
+      el.className = `${colors[type] || colors.info} px-4 py-2 rounded-xl shadow-lg text-xs font-medium pointer-events-auto transition-opacity`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        setTimeout(() => el.remove(), 300);
+      }, 3500);
+    }
+
+    // =========================================================================
+    // 3. INICIALIZACIÓN DEL MAPA Y CAPAS BASE
+    // =========================================================================
+    const map = L.map("map", {
+      center: [-36.5, -64.5],
+      zoom: 5,
+      zoomControl: true
+    });
+
+    const baseLayers = {
+      osm: L.tileLayer("https://tile.openstreetmap.de/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://tile.openstreetmap.de/{z}/{x}/{y}.png" target="_blank">OpenStreetMap</a>'
+      }),
+      argenmap: L.tileLayer("https://wms.ign.gob.ar/geoserver/gwc/service/tms/1.0.0/capabaseargenmap@EPSG%3A3857@png/{z}/{x}/{-y}.png", {
+        tms: true,
+        maxZoom: 18,
+        attribution: '&copy; <a href="https://www.ign.gob.ar/" target="_blank">IGN Argentina</a> - ArgenMap'
+      }),
+      topo: L.tileLayer("https://wms.ign.gob.ar/geoserver/gwc/service/tms/1.0.0/mapabase_topo@EPSG%3A3857@png/{z}/{x}/{-y}.png", {
+        tms: true,
+        maxZoom: 18,
+        attribution: '&copy; <a href="https://www.ign.gob.ar/" target="_blank">IGN Argentina</a> - Topográfico'
+      })
+    };
+
+    let currentBaseLayer = baseLayers.osm;
+    currentBaseLayer.addTo(map);
+
+    // Grupos de capas para líneas, estaciones y base
+    const linesLayer = L.layerGroup().addTo(map);
+    const markersLayer = L.layerGroup().addTo(map);
+    const baseStationLayer = L.layerGroup().addTo(map);
+
+    // Botones de cambio de mapa base
+    document.querySelectorAll(".basemap-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.basemap;
+        if (!baseLayers[key] || baseLayers[key] === currentBaseLayer) return;
+
+        map.removeLayer(currentBaseLayer);
+        currentBaseLayer = baseLayers[key];
+        currentBaseLayer.addTo(map);
+
+        document.querySelectorAll(".basemap-btn").forEach(b => {
+          b.classList.remove("bg-slate-900", "text-white", "active");
+          b.classList.add("text-slate-700", "hover:bg-slate-100");
+        });
+        btn.classList.add("bg-slate-900", "text-white", "active");
+        btn.classList.remove("text-slate-700", "hover:bg-slate-100");
+      });
+    });
+
+    // =========================================================================
+    // 4. ESTADO GLOBAL Y NORMALIZACIÓN DE REGISTROS
+    // =========================================================================
+    let allQsos = [];
+    let filteredQsos = [];
+    const markerById = new Map();
+    const lineById = new Map();
+    let colorMap = new Map();
+
+    function normalizeRecord(raw, idx) {
+      // Soportar columnas en mayúsculas o minúsculas
+      const r = {};
+      Object.keys(raw).forEach(k => {
+        r[k.trim().toLowerCase()] = typeof raw[k] === "string" ? raw[k].trim() : raw[k];
+      });
+
+      const myLatDec = r.my_lat_dec !== undefined && r.my_lat_dec !== ""
+        ? parseCoordToDecimal(r.my_lat_dec)
+        : parseCoordToDecimal(r.my_lat);
+      const myLonDec = r.my_lon_dec !== undefined && r.my_lon_dec !== ""
+        ? parseCoordToDecimal(r.my_lon_dec)
+        : parseCoordToDecimal(r.my_lon);
+      const latDec = r.lat_dec !== undefined && r.lat_dec !== ""
+        ? parseCoordToDecimal(r.lat_dec)
+        : parseCoordToDecimal(r.lat);
+      const lonDec = r.lon_dec !== undefined && r.lon_dec !== ""
+        ? parseCoordToDecimal(r.lon_dec)
+        : parseCoordToDecimal(r.lon);
+
+      let dist = parseFloat(r.distance);
+      if (Number.isNaN(dist) && myLatDec !== null && myLonDec !== null && latDec !== null && lonDec !== null) {
+        dist = haversineKm(myLatDec, myLonDec, latDec, lonDec);
+      } else if (Number.isNaN(dist)) {
+        dist = 0;
+      }
+
+      const rec = {
+        _id: idx,
+        qso_date: r.qso_date || "",
+        qso_date_iso: formatDateISO(r.qso_date || ""),
+        time_on: r.time_on || "",
+        station_callsign: r.station_callsign || "ESTACIÓN BASE",
+        my_lat: r.my_lat || (myLatDec !== null ? myLatDec.toFixed(6) : ""),
+        my_lon: r.my_lon || (myLonDec !== null ? myLonDec.toFixed(6) : ""),
+        my_lat_dec: myLatDec,
+        my_lon_dec: myLonDec,
+        my_gridsquare: r.my_gridsquare || "",
+        call: r.call || "DESCONOCIDO",
+        lat: r.lat || (latDec !== null ? latDec.toFixed(6) : ""),
+        lon: r.lon || (lonDec !== null ? lonDec.toFixed(6) : ""),
+        lat_dec: latDec,
+        lon_dec: lonDec,
+        name: r.name || "",
+        qth: r.qth || "",
+        country: r.country || "Sin país",
+        band: r.band || "",
+        freq: r.freq || "",
+        mode: r.mode || "",
+        rst_sent: r.rst_sent || "",
+        rst_rcvd: r.rst_rcvd || "",
+        tx_pwr: r.tx_pwr || "",
+        distance: Math.round(dist),
+        gridsquare: r.gridsquare || "",
+        qsl_sent: r.qsl_sent || "",
+        qsl_rcvd: r.qsl_rcvd || ""
+      };
+      rec._isAnomaly = isAnomalyRecord(rec);
+      return rec;
+    }
+
+    function loadDataset(rawArray, sourceLabel) {
+      allQsos = rawArray
+        .map((r, i) => normalizeRecord(r, i))
+        .filter(r => r.my_lat_dec !== null && r.my_lon_dec !== null && r.lat_dec !== null && r.lon_dec !== null);
+
+      if (allQsos.length === 0) {
+        showToast("No se encontraron registros con coordenadas válidas.", "error");
+        return;
+      }
+
+      // Actualizar encabezado con estación base
+      document.getElementById("headerStation").textContent = allQsos[0].station_callsign;
+
+      // Actualizar banner de estado
+      document.getElementById("statusText").textContent = `${allQsos.length} QSOs cargados desde ${sourceLabel}.`;
+
+      // Verificar anomalías
+      const anomalies = allQsos.filter(r => r._isAnomaly);
+      const anomalyBanner = document.getElementById("anomalyBanner");
+      const anomalyList = document.getElementById("anomalyList");
+      if (anomalies.length > 0) {
+        anomalyBanner.classList.remove("hidden");
+        anomalyList.innerHTML = anomalies.map(a =>
+          `<div>• <strong>${a.call}</strong> (${a.qso_date_iso}): ${a.lat} / ${a.lon} ${a.gridsquare ? `(Grid: ${a.gridsquare})` : ""}</div>`
+        ).join("");
+      } else {
+        anomalyBanner.classList.add("hidden");
+        anomalyList.innerHTML = "";
+      }
+
+      // Poblar selector de países y rango de fechas
+      const countries = [...new Set(allQsos.map(r => r.country))].sort();
+      const countrySel = document.getElementById("countryFilter");
+      countrySel.innerHTML = `<option value="">Todos los países (${countries.length})</option>` +
+        countries.map(c => `<option value="${c}">${c}</option>`).join("");
+
+      const dates = allQsos.map(r => r.qso_date_iso).filter(Boolean).sort();
+      document.getElementById("dateFrom").value = dates[0] || "";
+      document.getElementById("dateTo").value = dates[dates.length - 1] || "";
+
+      applyFilters(true);
+    }
+
+    // =========================================================================
+    // 5. FILTRADO, RENDERIZADO DEL MAPA Y TABLA
+    // =========================================================================
+    function applyFilters(shouldFitBounds = false) {
+      const dateFrom = document.getElementById("dateFrom").value;
+      const dateTo = document.getElementById("dateTo").value;
+      const country = document.getElementById("countryFilter").value;
+      const hideAnomalies = document.getElementById("hideAnomaliesChk").checked;
+      const colorBy = document.getElementById("colorBySelect").value;
+
+      filteredQsos = allQsos.filter(r => {
+        if (hideAnomalies && r._isAnomaly) return false;
+        if (country && r.country !== country) return false;
+        if (dateFrom && r.qso_date_iso && r.qso_date_iso < dateFrom) return false;
+        if (dateTo && r.qso_date_iso && r.qso_date_iso > dateTo) return false;
+        return true;
+      });
+
+      // Construir mapa de colores
+      colorMap = new Map();
+      const categories = [...new Set(filteredQsos.map(r => colorBy === "country" ? r.country : r.qso_date_iso))].sort();
+      categories.forEach((cat, i) => {
+        colorMap.set(cat, PALETTE[i % PALETTE.length]);
+      });
+
+      renderMap(colorBy, shouldFitBounds);
+      renderLegend(categories, colorBy);
+      renderStats();
+      renderTable();
+    }
+
+    function buildStationPopup(r) {
+      const badgeAnomaly = r._isAnomaly
+        ? `<div class="mt-2 px-2 py-1 rounded bg-amber-100 text-amber-900 text-[11px] font-semibold">⚠ Coordenada anómala (${r.gridsquare || "sin grid"})</div>`
+        : "";
+      return `
+        <div class="text-xs">
+          <div class="bg-slate-900 text-white px-3 py-2 flex items-center justify-between">
+            <span class="font-bold text-sm">${r.call}</span>
+            <span class="text-[11px] bg-slate-700 px-2 py-0.5 rounded">${r.country}</span>
+          </div>
+          <div class="p-3 space-y-1 text-slate-700">
+            <div><span class="font-semibold text-slate-900">Base ↔ Corresponsal:</span> ${r.station_callsign} ↔ ${r.call}</div>
+            <div><span class="font-semibold text-slate-900">Fecha / Hora:</span> ${r.qso_date_iso} ${formatTime(r.time_on)} UTC</div>
+            ${r.name ? `<div><span class="font-semibold text-slate-900">Nombre:</span> ${r.name}</div>` : ""}
+            ${r.qth ? `<div><span class="font-semibold text-slate-900">QTH:</span> ${r.qth}</div>` : ""}
+            <div class="grid grid-cols-2 gap-1 pt-1 border-t border-slate-100 mt-1">
+              <div><span class="font-semibold">Banda:</span> ${r.band || "-"}</div>
+              <div><span class="font-semibold">Freq:</span> ${r.freq ? r.freq + " MHz" : "-"}</div>
+              <div><span class="font-semibold">Modo:</span> ${r.mode || "-"}</div>
+              <div><span class="font-semibold">Pot.:</span> ${r.tx_pwr ? r.tx_pwr + " W" : "-"}</div>
+              <div><span class="font-semibold">RST:</span> ${r.rst_sent || "-"}/${r.rst_rcvd || "-"}</div>
+              <div><span class="font-semibold">Dist.:</span> ${r.distance} km</div>
+            </div>
+            <div class="pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+              <div><strong>Grid:</strong> ${r.gridsquare || "-"} | <strong>QSL:</strong> E:${r.qsl_sent || "-"} / R:${r.qsl_rcvd || "-"}</div>
+              <div><strong>Coord.:</strong> ${r.lat_dec.toFixed(4)}, ${r.lon_dec.toFixed(4)}</div>
+            </div>
+            ${badgeAnomaly}
+          </div>
+        </div>
+      `;
+    }
+
+    function buildLinePopup(r) {
+      return `
+        <div class="text-xs">
+          <div class="bg-sky-700 text-white px-3 py-2 font-bold">
+            Vínculo: ${r.station_callsign} ↔ ${r.call}
+          </div>
+          <div class="p-3 space-y-1 text-slate-700">
+            <div><span class="font-semibold text-slate-900">Fecha:</span> ${r.qso_date_iso} (${formatTime(r.time_on)} UTC)</div>
+            <div><span class="font-semibold text-slate-900">País:</span> ${r.country}</div>
+            <div><span class="font-semibold text-slate-900">Distancia:</span> ${r.distance} km</div>
+            <div><span class="font-semibold text-slate-900">Frecuencia / Banda:</span> ${r.freq ? r.freq + " MHz" : "-"} (${r.band || "-"})</div>
+            <div><span class="font-semibold text-slate-900">Modo:</span> ${r.mode || "-"}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMap(colorBy, shouldFitBounds) {
+      linesLayer.clearLayers();
+      markersLayer.clearLayers();
+      baseStationLayer.clearLayers();
+      markerById.clear();
+      lineById.clear();
+
+      if (filteredQsos.length === 0) return;
+
+      // Marcadores únicos de estación base
+      const drawnBases = new Set();
+      const bounds = [];
+
+      filteredQsos.forEach(r => {
+        const baseKey = `${r.station_callsign}|${r.my_lat_dec.toFixed(5)}|${r.my_lon_dec.toFixed(5)}`;
+        if (!drawnBases.has(baseKey)) {
+          drawnBases.add(baseKey);
+          const baseIcon = L.divIcon({
+            className: "",
+            html: `<div style="width:16px;height:16px;background:#0f172a;border:3px solid #38bdf8;border-radius:9999px;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>`,
+            iconSize: [16, 16],
+            iconAnchor: [8, 8]
+          });
+          L.marker([r.my_lat_dec, r.my_lon_dec], { icon: baseIcon, zIndexOffset: 500 })
+            .bindPopup(`
+              <div class="text-xs">
+                <div class="bg-slate-900 text-white px-3 py-2 font-bold">Estación Base: ${r.station_callsign}</div>
+                <div class="p-3 space-y-1 text-slate-700">
+                  <div><strong>Grid:</strong> ${r.my_gridsquare || "-"}</div>
+                  <div><strong>Lat/Lon ADIF:</strong> ${r.my_lat} / ${r.my_lon}</div>
+                  <div><strong>WGS84 Decimal:</strong> ${r.my_lat_dec.toFixed(6)}, ${r.my_lon_dec.toFixed(6)}</div>
+                </div>
+              </div>
+            `)
+            .addTo(baseStationLayer);
+          bounds.push([r.my_lat_dec, r.my_lon_dec]);
+        }
+
+        const key = colorBy === "country" ? r.country : r.qso_date_iso;
+        const color = colorMap.get(key) || "#0284c7";
+
+        // Curva geodésica
+        const gcPoints = computeGreatCirclePoints(r.my_lat_dec, r.my_lon_dec, r.lat_dec, r.lon_dec, 64);
+        const line = L.polyline(gcPoints, {
+          color: r._isAnomaly ? "#d97706" : color,
+          weight: 2.5,
+          opacity: 0.85,
+          dashArray: r._isAnomaly ? "6, 6" : null
+        }).bindPopup(buildLinePopup(r));
+        line.addTo(linesLayer);
+        lineById.set(r._id, line);
+
+        // Marcador estación corresponsal
+        const marker = L.circleMarker([r.lat_dec, r.lon_dec], {
+          radius: r._isAnomaly ? 7 : 6,
+          fillColor: r._isAnomaly ? "#f59e0b" : color,
+          color: "#ffffff",
+          weight: 2,
+          opacity: 1,
+          fillOpacity: 0.95
+        }).bindPopup(buildStationPopup(r));
+        marker.addTo(markersLayer);
+        markerById.set(r._id, marker);
+
+        if (!r._isAnomaly) {
+          bounds.push([r.lat_dec, r.lon_dec]);
+        }
+      });
+
+      if (shouldFitBounds && bounds.length > 0) {
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 10 });
+      }
+    }
+
+    function renderLegend(categories, colorBy) {
+      const container = document.getElementById("legendContainer");
+      const baseRow = `
+        <div class="flex items-center gap-2 text-slate-700 pb-1 border-b border-slate-100">
+          <span class="inline-block w-3 h-3 rounded-full bg-slate-900 border-2 border-sky-400"></span>
+          <span>Estación Base (${allQsos[0]?.station_callsign || "Base"})</span>
+        </div>
+      `;
+      if (categories.length === 0) {
+        container.innerHTML = baseRow + `<div class="text-slate-400 italic">Sin datos visibles</div>`;
+        return;
+      }
+      container.innerHTML = baseRow + categories.map(cat => `
+        <div class="flex items-center gap-2 text-slate-700">
+          <span class="inline-block w-3.5 h-1 rounded-full shrink-0" style="background:${colorMap.get(cat)}"></span>
+          <span class="truncate">${cat || "(sin dato)"}</span>
+        </div>
+      `).join("");
+    }
+
+    function renderStats() {
+      const total = filteredQsos.length;
+      const countries = new Set(filteredQsos.map(r => r.country)).size;
+      const totalDist = filteredQsos.reduce((acc, r) => acc + (r.distance || 0), 0);
+      const maxDist = filteredQsos.reduce((acc, r) => Math.max(acc, r.distance || 0), 0);
+
+      document.getElementById("statQsos").textContent = total.toLocaleString("es-AR");
+      document.getElementById("statCountries").textContent = countries.toLocaleString("es-AR");
+      document.getElementById("statTotalDist").textContent = totalDist.toLocaleString("es-AR");
+      document.getElementById("statMaxDist").textContent = maxDist.toLocaleString("es-AR");
+      document.getElementById("tableCountBadge").textContent = `${total} registro${total === 1 ? "" : "s"}`;
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("qsoTableBody");
+      if (filteredQsos.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="py-6 text-center text-slate-400">No hay QSOs que coincidan con los filtros actuales.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = filteredQsos.map(r => `
+        <tr data-id="${r._id}" class="hover:bg-sky-50 cursor-pointer transition-colors ${r._isAnomaly ? "bg-amber-50/70" : ""}">
+          <td class="py-1.5 px-3 whitespace-nowrap font-medium">${r.qso_date_iso}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap text-slate-500">${formatTime(r.time_on)}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap text-slate-500">${r.station_callsign}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap font-bold text-slate-900">
+            ${r.call} ${r._isAnomaly ? '<span title="Coordenada anómala" class="text-amber-600">⚠</span>' : ""}
+          </td>
+          <td class="py-1.5 px-3 whitespace-nowrap">${r.country}</td>
+          <td class="py-1.5 px-3 max-w-[180px] truncate" title="${r.qth}">${r.qth || "-"}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap">${r.band} ${r.freq ? `(${r.freq})` : ""}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap">${r.mode}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap text-right font-mono">${r.distance}</td>
+          <td class="py-1.5 px-3 whitespace-nowrap font-mono text-slate-500">${r.gridsquare}</td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("tr[data-id]").forEach(tr => {
+        tr.addEventListener("click", () => {
+          const id = Number(tr.dataset.id);
+          const marker = markerById.get(id);
+          const line = lineById.get(id);
+          if (marker && line) {
+            map.fitBounds(line.getBounds(), { padding: [60, 60], maxZoom: 9 });
+            marker.openPopup();
+          }
+        });
+      });
+    }
+
+    // =========================================================================
+    // 6. EVENTOS DE INTERFAZ: CARGA CSV, EXPORTACIÓN Y FILTROS
+    // =========================================================================
+    document.getElementById("csvFileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          if (results.errors.length > 0) {
+            console.warn("Advertencias al leer CSV:", results.errors);
+          }
+          loadDataset(results.data, file.name);
+          showToast(`Archivo "${file.name}" cargado correctamente.`, "success");
+        },
+        error: () => {
+          showToast("Error al leer el archivo CSV.", "error");
+        }
+      });
+      e.target.value = "";
+    });
+
+    document.getElementById("downloadCsvBtn").addEventListener("click", () => {
+      if (filteredQsos.length === 0) {
+        showToast("No hay registros visibles para exportar.", "warning");
+        return;
+      }
+      const headers = [
+        "qso_date", "time_on", "station_callsign", "my_lat", "my_lon", "my_lat_dec", "my_lon_dec",
+        "my_gridsquare", "call", "lat", "lon", "lat_dec", "lon_dec", "name", "qth", "country",
+        "band", "freq", "mode", "rst_sent", "rst_rcvd", "tx_pwr", "distance", "gridsquare", "qsl_sent", "qsl_rcvd"
+      ];
+      const exportRows = filteredQsos.map(r => {
+        const obj = {};
+        headers.forEach(h => { obj[h] = r[h] !== undefined && r[h] !== null ? r[h] : ""; });
+        return obj;
+      });
+      const csv = Papa.unparse(exportRows);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "qso_filtrados.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`CSV exportado (${filteredQsos.length} registros).`, "success");
+    });
+
+    ["dateFrom", "dateTo", "countryFilter", "colorBySelect", "hideAnomaliesChk"].forEach(id => {
+      document.getElementById(id).addEventListener("change", () => applyFilters(false));
+    });
+
+    document.getElementById("clearFiltersBtn").addEventListener("click", () => {
+      const dates = allQsos.map(r => r.qso_date_iso).filter(Boolean).sort();
+      document.getElementById("dateFrom").value = dates[0] || "";
+      document.getElementById("dateTo").value = dates[dates.length - 1] || "";
+      document.getElementById("countryFilter").value = "";
+      document.getElementById("hideAnomaliesChk").checked = false;
+      applyFilters(true);
+    });
+
+    document.getElementById("fitBoundsBtn").addEventListener("click", () => applyFilters(true));
+
+    document.getElementById("toggleSidebarBtn").addEventListener("click", () => {
+      const sidebar = document.getElementById("sidebar");
+      sidebar.classList.toggle("hidden");
+      setTimeout(() => map.invalidateSize(), 260);
+    });
+
+    // Inicialización con los 20 QSOs precargados
+    window.addEventListener("load", () => {
+      loadDataset(PRELOADED_QSOS, "datos precargados de LU1MHV");
+      setTimeout(() => map.invalidateSize(), 150);
+    });
+  </script>
+</body>
+</html>
